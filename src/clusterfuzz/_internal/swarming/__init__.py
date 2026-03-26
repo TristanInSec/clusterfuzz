@@ -39,14 +39,17 @@ _SWARMING_SCOPES = [
 def is_swarming_task(job_name: str) -> bool:
   """Returns True if the task is supposed to run on swarming."""
   if not FeatureFlags.SWARMING_REMOTE_EXECUTION.enabled:
+    logs.info(f'[DEBUG] Flag is disabled',job_name=job_name)
     return False
   job = data_types.Job.query(data_types.Job.name == job_name).get()
   if not job:
+    logs.info(f'[DEBUG] Job not found',job_name=job_name)
     return False
 
   job_environment = job.get_environment()
   if not utils.string_is_true(job_environment.get(
       'IS_SWARMING_JOB')) and not job_environment.get('SWARMING_DIMENSIONS'):
+    logs.info(f'[DEBUG] No swarming env var',job_name=job_name)
     return False
 
   swarming_config = _get_swarming_config()
@@ -63,8 +66,8 @@ def _get_instance_spec(swarming_config: local_config.SwarmingConfig,
   return swarming_config.get('mapping').get(job.platform, None)
 
 
-def _get_task_name():
-  return 't-' + str(uuid.uuid4()).lower()
+def _get_task_name(job_name: str):
+  return 't-' + str(uuid.uuid4()).lower() + '' + job_name
 
 
 def _get_swarming_config() -> local_config.SwarmingConfig | None:
@@ -87,7 +90,7 @@ def _get_task_dimensions(job: data_types.Job, platform_specific_dimensions: list
     return []
 
   unique_dimensions = {}
-  unique_dimensions['os'] = job.platform
+  unique_dimensions['os'] = str(job.platform).capitalize()
   unique_dimensions['pool'] = swarming_config.get('swarming_pool')
 
   for dimension in platform_specific_dimensions:
@@ -165,6 +168,7 @@ def create_new_task_request(command: str, job_name: str, download_url: str
       swarming_pb2.StringPair(key='UWORKER', value='True'),  # pylint: disable=no-member
       swarming_pb2.StringPair(key='SWARMING_BOT', value='True'),  # pylint: disable=no-member
       swarming_pb2.StringPair(key='LOG_TO_GCP', value='True'),  # pylint: disable=no-member
+      swarming_pb2.StringPair(key='IS_K8S_ENV', value='True'),  # pylint: disable=no-member
       swarming_pb2.StringPair(  # pylint: disable=no-member
           key='LOGGING_CLOUD_PROJECT_ID',
           value=logs_project_id),
@@ -185,7 +189,7 @@ def create_new_task_request(command: str, job_name: str, download_url: str
   cas_input_root = instance_spec.get('cas_input_root', {})
 
   new_task_request = swarming_pb2.NewTaskRequest(  # pylint: disable=no-member
-      name=_get_task_name(),
+      name=_get_task_name(job_name),
       priority=priority,
       realm=swarming_realm,
       service_account=service_account,
@@ -213,7 +217,11 @@ def push_swarming_task(task_request: swarming_pb2.NewTaskRequest):  # pylint: di
     logs.error(
         '[Swarming] Failed to push task into swarming. Reason: No config.')
     return
-  creds, _ = credentials.get_default(_SWARMING_SCOPES)
+  creds = credentials.get_scoped_service_account_credentials(_SWARMING_SCOPES)
+  if not creds:
+    logs.error(
+        '[Swarming] Failed to push task into swarming. Reason: No credentials.')
+    return
 
   if not creds.token:
     creds.refresh(requests.Request())
@@ -225,5 +233,7 @@ def push_swarming_task(task_request: swarming_pb2.NewTaskRequest):  # pylint: di
   }
   swarming_server = _get_swarming_config().get('swarming_server')
   url = f'https://{swarming_server}/prpc/swarming.v2.Tasks/NewTask'
-  utils.post_url(
+  logs.info(f'[Swarming] Pushing task to {url} as {creds.service_account_email} with {json_format.MessageToJson(task_request)}')
+  response = utils.post_url(
       url=url, data=json_format.MessageToJson(task_request), headers=headers)
+  logs.info(f'[Swarming] Response: {response}')

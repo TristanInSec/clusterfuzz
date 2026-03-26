@@ -525,8 +525,8 @@ class RemoteTaskGateProcessingTest(unittest.TestCase):
     mock_task_utils.get_command_from_module.return_value = 'fuzz'
     mock_swarming.is_swarming_task.return_value = True
 
-    self.assertTrue(self.gate._is_swarming_task('module', 'job'))
-    mock_swarming.is_swarming_task.assert_called_once_with('fuzz', 'job')
+    self.assertTrue(self.gate._is_swarming_task('job'))
+    mock_swarming.is_swarming_task.assert_called_once_with('job')
 
   def test_handle_swarming_job(self):
     """Tests _handle_swarming_job."""
