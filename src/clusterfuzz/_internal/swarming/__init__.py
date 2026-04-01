@@ -187,7 +187,7 @@ def create_new_task_request(command: str, job_name: str, download_url: str
     return None
 
   swarming_config = _get_swarming_config()
-  if not swarming_config:
+  if not swarming_config or not is_swarming_task(job_name):
     return None
 
   instance_spec = _get_instance_spec(swarming_config, job)
